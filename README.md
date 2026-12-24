@@ -5,11 +5,11 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C.svg)](https://pytorch.org/)
 [![PyG](https://img.shields.io/badge/PyTorch%20Geometric-2.4%2B-3C2179.svg)](https://pytorch-geometric.readthedocs.io/)
 
-*Predicting cancer drug sensitivity (log IC50) for drug and cell-line pairs on GDSC1 with a graph neural network, and wrapping every prediction in split conformal prediction to obtain intervals with a distribution-free coverage guarantee. MC dropout and a deep ensemble are included as uncertainty baselines to show why a calibrated guarantee matters.*
+*Predicting cancer drug sensitivity (log IC50) for drug and cell-line pairs on GDSC1 with a graph neural network, and wrapping every prediction in split conformal prediction to construct intervals and evaluate empirical coverage. MC dropout and a deep ensemble are included as uncertainty baselines to compare empirical calibration and interval width.*
 
 ## At a glance
 
-The point predictor reaches a Pearson correlation of 0.909 between predicted and measured log IC50, competitive for GDSC1 regression. On top of it, split conformal prediction produces intervals whose empirical coverage matches the target level within a fraction of a percent at every level tested, a guarantee that holds regardless of the model or data distribution. The same setup exposes MC dropout as badly miscalibrated (about 49% coverage at a 90% target), which is the core argument for the conformal approach.
+The point predictor reaches a Pearson correlation of 0.909 between predicted and measured log IC50, on the reported random split. On top of it, split conformal prediction produces intervals whose empirical coverage matches the target level within a fraction of a percentage point at every level tested. This is empirical coverage, not an established finite-sample guarantee: the calibration split was also used for early stopping. The same setup exposes MC dropout as badly miscalibrated (about 49% coverage at a 90% target), which is the core argument for the conformal approach.
 
 ## Table of contents
 
@@ -28,11 +28,11 @@ The point predictor reaches a Pearson correlation of 0.909 between predicted and
 
 ## Motivation
 
-A model that ranks drug and cell-line pairs by predicted sensitivity is only useful for prioritizing experiments if it also says how much each prediction can be trusted. A point estimate of log IC50 gives no way to separate a confident call from a guess, and a confidently wrong prediction wastes bench time. The usual ways of extracting uncertainty from a neural network, such as MC dropout or deep ensembles, produce heuristic estimates with no formal guarantee of calibration. This project keeps a standard, well-performing GNN regressor as the point predictor and adds a thin conformal layer that converts its residuals into intervals with a provable, finite-sample coverage guarantee, requiring only that the calibration and test data are exchangeable. MC dropout and a deep ensemble are run alongside it as reference points.
+A model that ranks drug and cell-line pairs by predicted sensitivity is only useful for prioritizing experiments if it also says how much each prediction can be trusted. A point estimate of log IC50 gives no way to separate a confident call from a guess, and a confidently wrong prediction wastes bench time. The usual ways of extracting uncertainty from a neural network, such as MC dropout or deep ensembles, produce heuristic estimates with no formal guarantee of calibration. This project keeps a standard, well-performing GNN regressor as the point predictor and adds a residual-based conformal layer that constructs prediction intervals. Standard split conformal guarantees marginal coverage under exchangeability when calibration is independent of model fitting and selection and the correct order statistic is used. MC dropout and a deep ensemble are run alongside it as reference points.
 
 ## Data
 
-GDSC1 (Genomics of Drug Sensitivity in Cancer), accessed through [Therapeutics Data Commons](https://tdcommons.ai/). It contains 177,310 drug and cell-line sensitivity measurements spanning 208 drugs and 958 cell lines, with log IC50 as the response and roughly 89% of all possible drug and cell-line combinations covered. Each drug is given as a SMILES string and each cell line as a 17,737-gene expression profile. A 70 / 15 / 15 split yields 124,117 training, 26,596 calibration, and 26,597 test samples, with the calibration split held strictly separate so the conformal guarantee stays valid.
+GDSC1 (Genomics of Drug Sensitivity in Cancer), accessed through [Therapeutics Data Commons](https://tdcommons.ai/). It contains 177,310 drug and cell-line sensitivity measurements spanning 208 drugs and 958 cell lines, with log IC50 as the response and roughly 89% of all possible drug and cell-line combinations covered. Each drug is given as a SMILES string and each cell line as a 17,737-gene expression profile. A 70 / 15 / 15 split yields 124,117 training, 26,596 calibration, and 26,597 test samples, the calibration split was disjoint from gradient training but reused for early stopping, so it was not independent of model selection.
 
 ## Results
 
@@ -57,9 +57,9 @@ Coverage is tightly calibrated at every level tested, and interval width grows s
 | 95% | 95.0% | 4.885 |
 | 98% | 97.8% | 6.283 |
 
-A two-sided binomial test on the 90% intervals gives p = 0.18, so the observed coverage is statistically indistinguishable from the target.
+The archived single-target and coverage-sweep outputs report 90.25% and 90.06% empirical coverage at the 90% target, respectively. The historical binomial test does not establish equivalence or a formal coverage guarantee, particularly when measurements may be dependent.
 
-**Why conformal over MC dropout.** With 50 stochastic forward passes and 90% nominal intervals, MC dropout reaches only about 48.6% empirical coverage, roughly half the target, and shows a weak rank correlation between its estimated uncertainty and the actual error (Spearman rho near 0.11). It is both miscalibrated and a poor guide to where the model errs. Split conformal recovers the guarantee MC dropout misses, at a single forward pass instead of fifty. A deep ensemble is also trained as a stronger uncertainty baseline; the repository includes its training, model-agreement, and uncertainty plots, along with a direct comparison of ensemble and conformal intervals.
+**Why conformal over MC dropout.** With 50 stochastic forward passes and 90% nominal intervals, MC dropout reaches only about 48.6% empirical coverage, roughly half the target, and shows a weak rank correlation between its estimated uncertainty and the actual error (Spearman rho near 0.11). It is both miscalibrated and a poor guide to where the model errs. The residual-based intervals achieve near-target empirical coverage in this experiment, at a single forward pass instead of fifty. A deep ensemble is also trained as a stronger uncertainty baseline; the repository includes its training, model-agreement, and uncertainty plots, along with a direct comparison of ensemble and conformal intervals.
 
 **Conditional coverage.** Coverage is not perfectly uniform across the prediction range. Binning test predictions into five groups, empirical coverage runs from roughly 85% in the lowest-prediction bin to about 95% in the highest. This is a known property of vanilla split conformal, which guarantees marginal coverage but not conditional coverage, and it is reported openly rather than hidden. It points toward locally adaptive or normalized conformal variants as a natural next step.
 
@@ -70,11 +70,11 @@ A two-sided binomial test on the 90% intervals gives p = 0.18, so the observed c
 | ![Predicted versus actual log IC50](figures/prediction_scatter.png) | ![Coverage calibration and interval width across target levels](figures/coverage_analysis.png) |
 | **Predictions.** Predicted versus measured log IC50 on the test set (Pearson r = 0.909). | **Coverage calibration.** Empirical coverage tracks the target at every level, and interval width rises smoothly with confidence. |
 | ![Sample conformal prediction intervals](figures/prediction_intervals.png) | ![Conditional coverage across prediction bins](figures/conditional_coverage.png) |
-| **Sample intervals.** 90% conformal intervals on example test predictions; green intervals cover the true value, red do not. | **Conditional coverage.** Marginal coverage holds, but per-bin coverage drifts from ~85% to ~95% across the prediction range, the marginal-versus-conditional gap. |
+| **Sample intervals.** 90% conformal intervals on example test predictions; green intervals cover the true value, red do not. | **Conditional coverage.** Empirical marginal coverage is near target, but per-bin coverage drifts from ~85% to ~95% across the prediction range, the marginal-versus-conditional gap. |
 
 ![Deep ensemble versus conformal prediction intervals](figures/ensemble_vs_conformal_intervals.png)
 
-**Ensemble versus conformal intervals.** A direct comparison of the two uncertainty approaches on the same predictions, contrasting the deep ensemble's heuristic spread with the conformal intervals that carry a coverage guarantee.
+**Ensemble versus conformal intervals.** A direct comparison of the two uncertainty approaches on the same predictions, contrasting the deep ensemble's heuristic spread with the residual-based intervals with near-target empirical coverage.
 
 ## Methods
 
@@ -88,7 +88,7 @@ A two-sided binomial test on the 90% intervals gives p = 0.18, so the observed c
 
 **Training.** Mean squared error loss, Adam at a 1e-3 learning rate, ReduceLROnPlateau scheduling, gradient clipping at norm 1.0, and early stopping on the calibration split with a patience of 15 epochs; training stopped early near epoch 45.
 
-**Conformal layer.** Split conformal prediction with absolute-residual nonconformity scores. The interval half-width is the finite-sample-corrected empirical quantile of the calibration residuals at level ceil((n + 1)(1 - alpha)) / n, giving q around 1.90 at alpha = 0.1. Because the quantile is computed only on the calibration split, which is disjoint from training, the coverage guarantee holds.
+**Conformal layer.** Split conformal prediction with absolute-residual nonconformity scores. The interval half-width is the finite-sample-corrected empirical quantile of the calibration residuals at level ceil((n + 1)(1 - alpha)) / n, giving q around 1.90 at alpha = 0.1. The historical implementation uses an interpolated NumPy quantile rather than the exact finite-sample order statistic and caps the quantile level at 1. Together with calibration reuse, this means the formal guarantee is not established. A clean rerun should use independent validation and calibration splits and the exact order statistic.
 
 **Uncertainty baselines.** MC dropout (50 stochastic passes) and a deep ensemble are evaluated against the conformal intervals to compare calibration and cost.
 
@@ -123,7 +123,7 @@ The notebook is the canonical narrative that runs the full experiment and produc
 
 ## Reproducibility
 
-Developed in a GPU notebook environment (NVIDIA L4). A single seed of 42 is set for PyTorch and NumPy, and the data splits are seeded, so the reported numbers reproduce on a rerun. GDSC1 downloads automatically through Therapeutics Data Commons on first run, with a batch size of 128.
+Developed in a GPU notebook environment (NVIDIA L4). A single seed of 42 is set for PyTorch and NumPy, and the data splits are seeded, to support repeatability; exact outcomes may vary across hardware and software. GDSC1 downloads automatically through Therapeutics Data Commons on first run, with a batch size of 128.
 
 ## Installation
 
@@ -160,7 +160,7 @@ pytest
 
 ## Limitations and future work
 
-The random split measures interpolation performance rather than generalization to unseen drugs or unseen cell lines; leave-drug-out and leave-cell-line-out splits would give a more demanding and clinically relevant test. The conditional-coverage drift motivates moving from vanilla split conformal to normalized or locally adaptive conformal methods, or to conformalized quantile regression, which target more uniform coverage across the input space. On the modeling side, richer drug representations such as attention-based or pretrained molecular encoders, and biologically informed gene selection for the cell-line branch, are natural extensions.
+A clean rerun with independent calibration and the exact order statistic is pending. The random split measures interpolation performance rather than generalization to unseen drugs or unseen cell lines; leave-drug-out and leave-cell-line-out splits would give a more demanding and clinically relevant test. The conditional-coverage drift motivates moving from vanilla split conformal to normalized or locally adaptive conformal methods, or to conformalized quantile regression, which target more uniform coverage across the input space. On the modeling side, richer drug representations such as attention-based or pretrained molecular encoders, and biologically informed gene selection for the cell-line branch, are natural extensions.
 
 ## Citation
 
